@@ -65,6 +65,12 @@ export const AUDIT_ACTIONS = [
   // A punch the Trust Score Engine refused (Phase 4 M3, D6). targetType is
   // AttendanceAttempt, which holds the evidence; the punch never existed.
   'ATTENDANCE_REJECTED',
+  // What the engine judges against (Phase 4 M4). A refusal on Tuesday is
+  // explained by what the policy and the office's networks were on Tuesday,
+  // so changes to either are as much evidence as the punches.
+  'TRUST_SETTINGS_UPDATED',
+  'OFFICE_NETWORK_ADDED',
+  'OFFICE_NETWORK_REMOVED',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
