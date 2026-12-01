@@ -10,5 +10,7 @@ import { DayCloseService } from './day-close.service';
   imports: [PrismaModule, AuditModule, TrustModule],
   controllers: [AttendanceController],
   providers: [AttendanceService, DayCloseService],
+  // The review queue rebuilds a day after HR's ruling (Phase 4 M6).
+  exports: [AttendanceService],
 })
 export class AttendanceModule {}

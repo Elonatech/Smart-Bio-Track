@@ -14,6 +14,7 @@ import {
   shiftDays,
 } from './attendance-rules';
 import { localMoment, toDbDate, type LocalDate } from './attendance-time';
+import { COUNTED_PUNCH } from './counted-punches';
 import { planDayClose } from './day-close-plan';
 
 /**
@@ -203,7 +204,13 @@ export class DayCloseService implements OnModuleInit, OnModuleDestroy {
       const ids = users.map((u) => u.id);
       const [punches, existing] = await Promise.all([
         this.prisma.punchEvent.findMany({
-          where: { organizationId, userId: { in: ids }, workDate },
+          // Punches HR has rejected don't count here either (D7).
+          where: {
+            organizationId,
+            userId: { in: ids },
+            workDate,
+            ...COUNTED_PUNCH,
+          },
           orderBy: { occurredAt: 'asc' },
           select: { userId: true, type: true, occurredAt: true },
         }),

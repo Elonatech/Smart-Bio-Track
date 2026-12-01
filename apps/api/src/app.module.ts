@@ -15,6 +15,7 @@ import { WorkRulesModule } from './work-rules/work-rules.module';
 import { HolidaysModule } from './holidays/holidays.module';
 import { OrganizationModule } from './organization/organization.module';
 import { DevicesModule } from './devices/devices.module';
+import { ReviewsModule } from './reviews/reviews.module';
 import { THROTTLE_DEFAULT } from './common/throttle.config';
 
 @Module({
@@ -46,6 +47,7 @@ import { THROTTLE_DEFAULT } from './common/throttle.config';
     HolidaysModule,
     OrganizationModule,
     DevicesModule,
+    ReviewsModule,
   ],
   controllers: [AppController],
   providers: [

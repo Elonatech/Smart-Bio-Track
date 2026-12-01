@@ -27,6 +27,7 @@ import {
   type LocalDate,
 } from './attendance-time';
 import type { PunchRequestDto } from './dto/punch-request.dto';
+import { COUNTED_PUNCH } from './counted-punches';
 import type { QueryAttendanceHistoryDto } from './dto/query-attendance-history.dto';
 import { TrustService, type TrustResult } from '../trust/trust.service';
 import {
@@ -151,6 +152,7 @@ export class AttendanceService {
           organizationId: caller.organizationId,
           userId: caller.id,
           workDate,
+          ...COUNTED_PUNCH,
         },
         orderBy: { occurredAt: 'asc' },
         select: PUNCH_SELECT,
@@ -297,6 +299,7 @@ export class AttendanceService {
             organizationId: caller.organizationId,
             userId: caller.id,
             workDate,
+            ...COUNTED_PUNCH,
           },
           orderBy: { occurredAt: 'asc' },
           select: { type: true, occurredAt: true },
@@ -383,6 +386,74 @@ export class AttendanceService {
         trust: { decision: punch.decision, reasons: verdict.signals },
       };
     }, TRANSACTION_OPTIONS);
+  }
+
+  /**
+   * Rebuilds one person's summary for one day from the punches that still
+   * count (Phase 4 M6). Called inside HR's ruling transaction, after the
+   * ruling is written, so the summary and the ruling commit together.
+   *
+   * A past day is closed (an unfinished session is flagged incomplete, and a
+   * day left with no counted punches becomes ABSENT, a holiday or a rest day,
+   * exactly as the end-of-day job would write it); today stays open.
+   *
+   * Known limit: the day is judged against the person's rule as it is NOW.
+   * If their working hours changed since that day, its lateness follows the
+   * new hours. Rare, and recorded in the Phase 4 plan.
+   */
+  async rebuildDay(
+    tx: Prisma.TransactionClient,
+    user: { id: string; organizationId: string },
+    workDate: Date,
+  ) {
+    const { timeZone, rule } = await this.contextFor({
+      id: user.id,
+      organizationId: user.organizationId,
+    } as AttendanceCaller);
+    const date = fromDbDate(workDate);
+    const dayClosed = date < localMoment(new Date(), timeZone).date;
+
+    const [punches, isHoliday] = await Promise.all([
+      tx.punchEvent.findMany({
+        where: {
+          organizationId: user.organizationId,
+          userId: user.id,
+          workDate,
+          ...COUNTED_PUNCH,
+        },
+        orderBy: { occurredAt: 'asc' },
+        select: { type: true, occurredAt: true },
+      }),
+      isHolidayOn(tx, user.organizationId, date),
+    ]);
+
+    const computed = computeDaySummary({
+      workDate: date,
+      timeZone,
+      punches,
+      rule,
+      isHoliday,
+      dayClosed,
+    });
+
+    if (!computed) {
+      // Nothing to say about the day — no counted punches and either still
+      // open, or no rule to be absent from. No row, as before any punch.
+      await tx.attendanceSummary.deleteMany({
+        where: { userId: user.id, workDate },
+      });
+      return;
+    }
+    await tx.attendanceSummary.upsert({
+      where: { userId_workDate: { userId: user.id, workDate } },
+      create: {
+        ...computed,
+        organizationId: user.organizationId,
+        userId: user.id,
+        workDate,
+      },
+      update: computed,
+    });
   }
 
   /**
