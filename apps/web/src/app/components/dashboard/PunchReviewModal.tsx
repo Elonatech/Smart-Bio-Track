@@ -5,27 +5,26 @@ import {
   AlertTriangle,
   ChevronDown,
   CircleCheck,
+  CircleMinus,
   CircleX,
   X,
 } from "lucide-react";
 import { useModalA11y } from "@/lib/useModalA11y";
+import { extractErrorMessage } from "@/lib/api-client";
 
-// Detail view for one flagged punch. UI only — there is no attendance
-// backend (no Punch model in prisma/schema.prisma, no module in
-// apps/api/src), so the three decision controls are rendered but
-// disabled. The note-required-to-reject rule is still implemented and
-// still shows its hint, so the behaviour is ready the day an endpoint
-// exists rather than being bolted on later.
-const DECISIONS_ENABLED = false;
-const NO_ENDPOINT_HINT = "No endpoint records a review decision yet.";
+// Detail view for one flagged punch or refused attempt, and HR's ruling on
+// it (Phase 4 M6: apps/api/src/reviews). A Team Lead's copy still shows the
+// evidence, but its controls stay disabled: the API lets only HR Managers and
+// Owners rule, and recommendations aren't recorded anywhere yet.
+const NO_RECOMMENDATIONS_HINT =
+  "Recommendations aren't recorded yet — HR makes the call.";
 
-// Score bands the trust engine uses to route a punch. Anything in the
-// middle band lands in the review queue, which is why the modal shows
-// where the score sits rather than just printing the number.
-const BAND_REVIEW_MIN = 60;
-const BAND_APPROVE_MIN = 80;
-
-export type SignalStatus = "PASS" | "WARN" | "FAIL";
+/**
+ * PASS / WARN / FAIL as the engine judged them. SKIPPED is a check that
+ * isn't active yet (app integrity, until the paid store accounts): shown
+ * plainly as "not checked", never dressed up as a pass.
+ */
+export type SignalStatus = "PASS" | "WARN" | "FAIL" | "SKIPPED";
 
 export interface PunchSignal {
   label: string;
@@ -35,20 +34,25 @@ export interface PunchSignal {
 
 export interface FlaggedPunch {
   id: string;
-  reference: string;
+  /** Absent on the sample data some pages still show. */
+  kind?: "FLAGGED_PUNCH" | "REFUSED_ATTEMPT";
+  reference?: string;
   employeeName: string;
   timestamp: string;
-  department: string;
-  device: string;
-  deviceRegistered: string;
-  locationName: string;
+  /** "Clock-in · Phone app · EMP-0042"; falls back to `department`. */
+  subtitle?: string;
+  department?: string;
+  device?: string;
+  deviceRegistered?: string;
+  locationName?: string;
   reason: string;
   trustScore: number;
   // All three in metres — the geo-fence diagram maps them to a shared
-  // pixel scale so they stay comparable.
-  geoFenceRadius: number;
-  distanceFromCentre: number;
-  gpsAccuracy: number;
+  // pixel scale so they stay comparable. Absent when the punch had no
+  // location, or was recorded before the engine kept the numbers.
+  geoFenceRadius?: number;
+  distanceFromCentre?: number;
+  gpsAccuracy?: number;
   signals: PunchSignal[];
 }
 
@@ -59,36 +63,72 @@ const SIGNAL_META: Record<
   PASS: { icon: CircleCheck, className: "text-success" },
   WARN: { icon: AlertTriangle, className: "text-warning" },
   FAIL: { icon: CircleX, className: "text-alert" },
+  SKIPPED: { icon: CircleMinus, className: "text-neutral" },
 };
+
+/** What a ruling sends; the page decides which API call it becomes. */
+export type ReviewDecision = "UPHELD" | "REJECTED" | "ACCEPTED";
 
 interface PunchReviewModalProps {
   punch: FlaggedPunch;
   onClose: () => void;
-  // A Team Lead can only flag their call for HR to act on — final
-  // approve/reject stays with HR, who sees every department and is the
-  // one the audit trail holds accountable for the decision. Defaults to
-  // true so HR's Review Queue (the common case) needs no extra prop.
+  // A Team Lead can only recommend — final rulings stay with HR, who the
+  // audit trail holds accountable. Defaults to true (HR's Review Queue).
   canApprove?: boolean;
+  /**
+   * Records the ruling. Resolves on success (the page refreshes the queue and
+   * closes the modal); rejects with the server's refusal, which is shown here
+   * in its own words. Without it the controls stay disabled.
+   */
+  onDecide?: (decision: ReviewDecision, note: string) => Promise<void>;
 }
 
 export function PunchReviewModal({
   punch,
   onClose,
   canApprove = true,
+  onDecide,
 }: PunchReviewModalProps) {
   const [notes, setNotes] = useState("");
   const [showPassed, setShowPassed] = useState(false);
+  const [submitting, setSubmitting] = useState<ReviewDecision | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
   // Split once rather than filtering three times in the markup. The
   // problems come first because that's the question the modal exists to
   // answer — the passed checks are reassurance, not the case.
-  const concerns = punch.signals.filter((s) => s.status !== "PASS");
-  const passed = punch.signals.filter((s) => s.status === "PASS");
+  const concerns = punch.signals.filter(
+    (s) => s.status === "WARN" || s.status === "FAIL"
+  );
+  const passed = punch.signals.filter(
+    (s) => s.status === "PASS" || s.status === "SKIPPED"
+  );
 
-  // Rejecting writes an audit entry, and one with no justification is
-  // useless to whoever reads it later. Approve stays ungated.
+  // Every ruling writes an audit entry, and one with no reason is useless
+  // to whoever reads it in a dispute — the server requires a note for all.
   const hasNote = notes.trim().length > 0;
+  const canRule = canApprove && onDecide !== undefined;
+  const isAttempt = punch.kind === "REFUSED_ATTEMPT";
+
+  async function decide(decision: ReviewDecision) {
+    if (!onDecide || !hasNote) return;
+    setSubmitting(decision);
+    setError(null);
+    try {
+      await onDecide(decision, notes.trim());
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setSubmitting(null);
+    }
+  }
+
+  const disabledReason = !canApprove
+    ? NO_RECOMMENDATIONS_HINT
+    : !hasNote
+      ? "Add a note explaining the decision."
+      : undefined;
 
   useModalA11y(panelRef, onClose);
 
@@ -115,11 +155,20 @@ export function PunchReviewModal({
               id="punch-review-title"
               className="text-lg font-semibold text-heading truncate"
             >
-              Punch {punch.reference} — {punch.employeeName}
+              {isAttempt ? "Refused attempt" : "Flagged punch"}
+              {punch.reference ? ` ${punch.reference}` : ""} —{" "}
+              {punch.employeeName}
             </h2>
             <p className="text-[13px] text-neutral mt-1">
-              {punch.timestamp} · {punch.device} · registered{" "}
-              {punch.deviceRegistered} · {punch.locationName}
+              {[
+                punch.timestamp,
+                punch.subtitle,
+                punch.device &&
+                  `${punch.device}${punch.deviceRegistered ? ` · registered ${punch.deviceRegistered}` : ""}`,
+                punch.locationName,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           </div>
           <button
@@ -134,7 +183,16 @@ export function PunchReviewModal({
 
         {/* Body — the only scrolling region */}
         <div className="flex-1 overflow-y-auto px-6 py-5">
-          <GeoFenceDiagram punch={punch} />
+          {punch.geoFenceRadius !== undefined &&
+            punch.distanceFromCentre !== undefined && (
+              <GeoFenceDiagram
+                radius={punch.geoFenceRadius}
+                distance={punch.distanceFromCentre}
+                // A missing fix is drawn as a dot; the reasons say why.
+                accuracy={punch.gpsAccuracy ?? 0}
+                locationName={punch.locationName}
+              />
+            )}
 
           <div className="mt-6">
             <TrustScoreBar score={punch.trustScore} />
@@ -142,7 +200,7 @@ export function PunchReviewModal({
 
           {/* Why it was flagged, first and uncollapsed. */}
           <h3 className="mt-6 text-xs font-medium tracking-wide uppercase text-neutral border-b border-neutral/30 inline-block pb-0.5">
-            Why this was flagged
+            {isAttempt ? "Why this was refused" : "Why this was flagged"}
           </h3>
           <ul className="mt-3 space-y-2.5">
             {concerns.map((signal) => (
@@ -163,7 +221,7 @@ export function PunchReviewModal({
               }`}
               strokeWidth={1.75}
             />
-            Passed checks ({passed.length})
+            Other checks ({passed.length})
           </button>
 
           {showPassed && (
@@ -190,61 +248,72 @@ export function PunchReviewModal({
               className="w-full rounded-md border border-neutral/40 px-3 py-2 text-sm text-heading bg-surface focus:outline-none focus:ring-2 focus:ring-primary"
             />
             <p className="mt-1.5 text-[12px] text-neutral">
-              Required to reject — a rejection with no reason is useless in the
-              audit trail.
+              Required for every decision — it is the answer if the employee
+              later disputes it.
             </p>
+            {error && (
+              <p role="alert" className="mt-3 text-sm text-alert">
+                {error}
+              </p>
+            )}
           </div>
         </div>
 
         {/* Footer — stays reachable no matter how long the body gets */}
         <div className="flex flex-wrap items-center justify-end gap-2 px-6 py-4 border-t border-neutral/20 shrink-0">
-          <select
-            defaultValue="EMPLOYEE"
-            disabled={!DECISIONS_ENABLED}
-            aria-label="Who to request more information from"
-            title={DECISIONS_ENABLED ? undefined : NO_ENDPOINT_HINT}
-            className="rounded-md border border-neutral/30 px-3 py-2.5 text-sm text-heading bg-surface disabled:opacity-50 disabled:cursor-not-allowed mr-auto"
-          >
-            <option value="EMPLOYEE">Ask the employee</option>
-            <option value="TEAM_LEAD">Ask their team lead</option>
-          </select>
+          {isAttempt ? (
+            // A refused attempt can only be accepted — declining needs no
+            // action; it simply stays refused.
+            <>
+              <p className="mr-auto text-[12px] text-neutral max-w-xs">
+                Leave it to keep it refused. Accepting adds the punch at its
+                original time, recorded in your name.
+              </p>
+              <button
+                type="button"
+                onClick={() => decide("ACCEPTED")}
+                disabled={!canRule || !hasNote || submitting !== null}
+                title={disabledReason}
+                className="rounded-md bg-primary text-white px-4 py-2.5 text-sm font-medium hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-primary"
+              >
+                {submitting === "ACCEPTED" ? "Accepting…" : "Accept"}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => decide("REJECTED")}
+                disabled={!canRule || !hasNote || submitting !== null}
+                title={disabledReason}
+                className="rounded-md bg-alert text-white px-4 py-2.5 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {submitting === "REJECTED"
+                  ? "Rejecting…"
+                  : canApprove
+                    ? "Reject"
+                    : "Recommend rejection"}
+              </button>
 
-          <button
-            type="button"
-            disabled={!DECISIONS_ENABLED}
-            title={DECISIONS_ENABLED ? undefined : NO_ENDPOINT_HINT}
-            className="rounded-md border border-neutral/30 px-4 py-2.5 text-sm font-medium text-heading hover:bg-neutral/10 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
-          >
-            Request more information
-          </button>
-
-          <button
-            type="button"
-            disabled={!DECISIONS_ENABLED || !hasNote}
-            title={
-              !DECISIONS_ENABLED
-                ? NO_ENDPOINT_HINT
-                : hasNote
-                  ? undefined
-                  : "Add an internal note explaining the rejection."
-            }
-            className="rounded-md bg-alert text-white px-4 py-2.5 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {canApprove ? "Reject" : "Recommend rejection"}
-          </button>
-
-          <button
-            type="button"
-            disabled={!DECISIONS_ENABLED}
-            title={DECISIONS_ENABLED ? undefined : NO_ENDPOINT_HINT}
-            className="rounded-md bg-primary text-white px-4 py-2.5 text-sm font-medium hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-primary"
-          >
-            {canApprove ? "Approve" : "Recommend for approval"}
-          </button>
+              <button
+                type="button"
+                onClick={() => decide("UPHELD")}
+                disabled={!canRule || !hasNote || submitting !== null}
+                title={disabledReason}
+                className="rounded-md bg-primary text-white px-4 py-2.5 text-sm font-medium hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-primary"
+              >
+                {submitting === "UPHELD"
+                  ? "Upholding…"
+                  : canApprove
+                    ? "Uphold"
+                    : "Recommend upholding"}
+              </button>
+            </>
+          )}
 
           {!canApprove && (
             <p className="basis-full text-[12px] text-neutral text-right mt-1">
-              Your recommendation is sent to HR, who makes the final call.
+              {NO_RECOMMENDATIONS_HINT}
             </p>
           )}
         </div>
@@ -266,74 +335,37 @@ function SignalRow({ signal }: { signal: PunchSignal }) {
   );
 }
 
-// Where the score sits relative to the policy that flagged it. A number
-// in a ring can't show that a 68 is only two points off auto-rejection.
+// The engine's score summarises the checks — it doesn't decide anything
+// (Phase 4 D8: fixed rules decide, so "your score was 41" is never the
+// answer to a dispute). So: the number, a plain bar, and no thresholds that
+// would suggest otherwise.
 function TrustScoreBar({ score }: { score: number }) {
-  const band =
-    score >= BAND_APPROVE_MIN
-      ? { label: "High trust — would auto-approve", className: "text-success" }
-      : score >= BAND_REVIEW_MIN
-        ? { label: "Medium trust — flagged for review", className: "text-warning" }
-        : { label: "Low trust — would auto-reject", className: "text-alert" };
-
+  const tone =
+    score >= 80 ? "bg-success" : score >= 50 ? "bg-warning" : "bg-alert";
   return (
     <div>
       <div className="flex items-baseline justify-between gap-3">
         <h3 className="text-xs font-medium tracking-wide uppercase text-neutral">
           Trust score
         </h3>
-        <p className={`text-sm font-medium ${band.className}`}>{band.label}</p>
+        <p className="text-[12px] text-neutral">
+          A summary of the checks below — the checks decide.
+        </p>
       </div>
-
       <div className="flex items-center gap-4 mt-2">
         <p className="text-[32px] leading-none font-semibold text-heading tabular-nums shrink-0">
           {score}
           <span className="text-sm font-normal text-neutral"> / 100</span>
         </p>
-
-        <div className="flex-1 min-w-0">
-          {/* Three bands sized by their share of the 0-100 range, so the
-              widths stay honest if the thresholds ever change. */}
-          <div className="relative h-2.5 flex rounded-full overflow-hidden">
-            <div
-              style={{ width: `${BAND_REVIEW_MIN}%` }}
-              className="bg-alert/30"
-            />
-            <div
-              style={{ width: `${BAND_APPROVE_MIN - BAND_REVIEW_MIN}%` }}
-              className="bg-warning/30"
-            />
-            <div
-              style={{ width: `${100 - BAND_APPROVE_MIN}%` }}
-              className="bg-success/30"
-            />
-          </div>
-
-          {/* Marker sits on top so it reads against whichever band it
-              lands in. */}
-          <div className="relative h-0">
-            <div
-              style={{ left: `${score}%` }}
-              className="absolute -top-4 -translate-x-1/2 h-5 w-1 rounded-full bg-heading"
-            />
-          </div>
-
-          <div className="relative mt-2 h-4 text-[11px] text-neutral tabular-nums">
-            <span className="absolute left-0">0</span>
-            <span
-              style={{ left: `${BAND_REVIEW_MIN}%` }}
-              className="absolute -translate-x-1/2"
-            >
-              {BAND_REVIEW_MIN}
-            </span>
-            <span
-              style={{ left: `${BAND_APPROVE_MIN}%` }}
-              className="absolute -translate-x-1/2"
-            >
-              {BAND_APPROVE_MIN}
-            </span>
-            <span className="absolute right-0">100</span>
-          </div>
+        <div
+          className="flex-1 min-w-0 h-2.5 rounded-full bg-neutral/15 overflow-hidden"
+          role="img"
+          aria-label={`Trust score ${score} of 100`}
+        >
+          <div
+            style={{ width: `${Math.max(0, Math.min(100, score))}%` }}
+            className={`h-full ${tone}`}
+          />
         </div>
       </div>
     </div>
@@ -345,7 +377,17 @@ function TrustScoreBar({ score }: { score: number }) {
 // fence, that IS the ambiguity being judged — a tile map would look
 // authoritative while showing less, and would need a provider and an API
 // key besides.
-function GeoFenceDiagram({ punch }: { punch: FlaggedPunch }) {
+function GeoFenceDiagram({
+  radius,
+  distance,
+  accuracy,
+  locationName,
+}: {
+  radius: number;
+  distance: number;
+  accuracy: number;
+  locationName?: string;
+}) {
   const VIEW_W = 640;
   const VIEW_H = 260;
   const cx = VIEW_W / 2;
@@ -356,21 +398,21 @@ function GeoFenceDiagram({ punch }: { punch: FlaggedPunch }) {
   // feature (fence, or the far edge of the error circle) fits with a
   // little headroom.
   const widestMetres = Math.max(
-    punch.geoFenceRadius,
-    punch.distanceFromCentre + punch.gpsAccuracy
+    radius,
+    distance + accuracy
   );
   const scale = MAX_RADIUS_PX / (widestMetres * 1.12);
 
-  const fenceR = punch.geoFenceRadius * scale;
-  const errorR = punch.gpsAccuracy * scale;
+  const fenceR = radius * scale;
+  const errorR = accuracy * scale;
   // Offset along a diagonal purely so the two circles don't sit
   // concentric and unreadable when the distance is small.
   const angle = -Math.PI / 5;
-  const punchX = cx + Math.cos(angle) * punch.distanceFromCentre * scale;
-  const punchY = cy + Math.sin(angle) * punch.distanceFromCentre * scale;
+  const punchX = cx + Math.cos(angle) * distance * scale;
+  const punchY = cy + Math.sin(angle) * distance * scale;
 
   const errorEscapesFence =
-    punch.distanceFromCentre + punch.gpsAccuracy > punch.geoFenceRadius;
+    distance + accuracy > radius;
 
   return (
     <div>
@@ -434,7 +476,7 @@ function GeoFenceDiagram({ punch }: { punch: FlaggedPunch }) {
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 mt-2.5">
         <LegendSwatch className="border-primary bg-primary/10" >
-          Geo-fence · {punch.geoFenceRadius} m radius
+          Geo-fence · {radius} m radius
         </LegendSwatch>
         <LegendSwatch
           className={
@@ -443,17 +485,17 @@ function GeoFenceDiagram({ punch }: { punch: FlaggedPunch }) {
               : "border-success bg-success/10 border-dashed"
           }
         >
-          GPS error · ±{punch.gpsAccuracy} m
+          GPS error · ±{accuracy} m
         </LegendSwatch>
         <span className="text-[12px] text-neutral">
-          Recorded {punch.distanceFromCentre} m from centre
+          Recorded {distance} m from centre
         </span>
       </div>
 
       {errorEscapesFence && (
         <p className="text-[12px] text-warning mt-1.5">
           The error margin extends past the fence — the punch may have been
-          taken outside {punch.locationName}.
+          taken outside {locationName ?? "the office"}.
         </p>
       )}
     </div>

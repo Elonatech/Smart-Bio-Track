@@ -5,6 +5,7 @@ import { AlertTriangle } from "lucide-react";
 import {
   PunchReviewModal,
   type FlaggedPunch,
+  type ReviewDecision,
 } from "@/app/components/dashboard/PunchReviewModal";
 import { getInitials } from "@/lib/initials";
 
@@ -20,6 +21,13 @@ interface FlaggedPunchListProps {
   // Forwarded to PunchReviewModal — false for a Team Lead, who can only
   // recommend a decision, not make one. Defaults to true (HR Admin).
   canApprove?: boolean;
+  // Records a ruling (HR's real queue). Resolves when it's saved; the modal
+  // then closes. Absent on sample-data pages, whose controls stay disabled.
+  onDecide?: (
+    punch: FlaggedPunch,
+    decision: ReviewDecision,
+    note: string
+  ) => Promise<void>;
 }
 
 // "Emeka Nwachukwu" -> "EN". Falls back to a single initial for
@@ -36,6 +44,7 @@ export function FlaggedPunchList({
   punches,
   emptyMessage,
   canApprove = true,
+  onDecide,
 }: FlaggedPunchListProps) {
   const [selectedPunch, setSelectedPunch] = useState<FlaggedPunch | null>(null);
 
@@ -63,7 +72,7 @@ export function FlaggedPunchList({
                   {punch.employeeName}
                 </p>
                 <p className="text-[12px] text-neutral truncate">
-                  {punch.timestamp} · {punch.department}
+                  {punch.timestamp} · {punch.subtitle ?? punch.department}
                 </p>
               </div>
             </div>
@@ -84,10 +93,17 @@ export function FlaggedPunchList({
                 {punch.trustScore}
               </span>
 
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-warning/30 bg-warning/10 px-2 py-1 text-[11px] font-medium text-warning">
-                <AlertTriangle className="h-3 w-3" strokeWidth={2} />
-                Flagged
-              </span>
+              {punch.kind === "REFUSED_ATTEMPT" ? (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-alert/30 bg-alert/10 px-2 py-1 text-[11px] font-medium text-alert">
+                  <AlertTriangle className="h-3 w-3" strokeWidth={2} />
+                  Refused
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-warning/30 bg-warning/10 px-2 py-1 text-[11px] font-medium text-warning">
+                  <AlertTriangle className="h-3 w-3" strokeWidth={2} />
+                  Flagged
+                </span>
+              )}
 
               <button
                 type="button"
@@ -106,6 +122,13 @@ export function FlaggedPunchList({
           punch={selectedPunch}
           onClose={() => setSelectedPunch(null)}
           canApprove={canApprove}
+          onDecide={
+            onDecide &&
+            (async (decision, note) => {
+              await onDecide(selectedPunch, decision, note);
+              setSelectedPunch(null);
+            })
+          }
         />
       )}
     </>

@@ -129,14 +129,16 @@ describe('SuperAdminAuditLogsPage', () => {
     });
 
     it('falls back to the raw token for an action the server knows and this page does not', async () => {
-      // Phase 3 adds CLOCK_IN and friends server-side. Until the label map
-      // catches up, the entry must still read as something — a blank Action
-      // column on an audit screen is worse than an unfamiliar word.
-      respondWith({ items: [entry({ action: 'DEVICE_REVOKED' })] });
+      // When the server gains an action before the label map catches up, the
+      // entry must still read as something — a blank Action column on an
+      // audit screen is worse than an unfamiliar word. (This used
+      // DEVICE_REVOKED until Phase 4 gave it a label; the example has to be
+      // an action the page genuinely doesn't know.)
+      respondWith({ items: [entry({ action: 'SOME_FUTURE_ACTION' })] });
       renderWithProviders(<SuperAdminAuditLogsPage />);
       await loaded();
 
-      expect(desktop().getByText('DEVICE_REVOKED')).toBeInTheDocument();
+      expect(desktop().getByText('SOME_FUTURE_ACTION')).toBeInTheDocument();
     });
   });
 

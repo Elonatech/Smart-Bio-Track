@@ -74,6 +74,14 @@ const ACTION_LABEL: Record<string, string> = {
   ORGANIZATION_UPDATED: "Organization settings changed",
   // Written by the end-of-day job, with "System" as the actor.
   ATTENDANCE_DAY_CLOSED: "Day closed (absences marked)",
+  // Phase 4 — the Trust Score.
+  DEVICE_REGISTERED: "Phone registered",
+  DEVICE_REVOKED: "Phone reset",
+  ATTENDANCE_REJECTED: "Clock-in refused",
+  TRUST_SETTINGS_UPDATED: "Trust settings changed",
+  OFFICE_NETWORK_ADDED: "Office network added",
+  OFFICE_NETWORK_REMOVED: "Office network removed",
+  ATTENDANCE_REVIEWED: "Attendance reviewed",
 };
 
 /**
