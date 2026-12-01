@@ -13,6 +13,7 @@ import {
   type Office,
 } from "@/app/components/dashboard/OfficeFormModal";
 import { DeleteOfficeModal } from "@/app/components/dashboard/DeleteOfficeModal";
+import { OfficeNetworksModal } from "@/app/components/dashboard/OfficeNetworksModal";
 
 function formatCoord(
   value: number,
@@ -53,6 +54,8 @@ export default function SuperAdminOfficesPage() {
   // there's only ever one OfficeFormModal instance on screen.
   const [modalMode, setModalMode] = useState<"create" | Office | null>(null);
   const [deletingOffice, setDeletingOffice] = useState<Office | null>(null);
+  // The branch whose office networks are open (Phase 4 M4).
+  const [networksOffice, setNetworksOffice] = useState<Office | null>(null);
 
   usePageHeader(
     "Branches & geo-fences",
@@ -162,6 +165,13 @@ export default function SuperAdminOfficesPage() {
                 <div className="flex items-center gap-4 shrink-0">
                   <button
                     type="button"
+                    onClick={() => setNetworksOffice(office)}
+                    className="cursor-pointer text-sm font-medium text-primary hover:underline"
+                  >
+                    Networks
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setModalMode(office)}
                     className="cursor-pointer text-sm font-medium text-primary hover:underline"
                   >
@@ -186,6 +196,13 @@ export default function SuperAdminOfficesPage() {
           office={modalMode === "create" ? undefined : modalMode}
           onClose={() => setModalMode(null)}
           onSaved={refreshOffices}
+        />
+      )}
+
+      {networksOffice && (
+        <OfficeNetworksModal
+          office={networksOffice}
+          onClose={() => setNetworksOffice(null)}
         />
       )}
 
