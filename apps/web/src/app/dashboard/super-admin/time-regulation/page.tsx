@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import { useAuthStore } from "@/lib/store/auth-store";
 import { usePageHeader } from "@/app/components/dashboard/PageHeaderContext";
@@ -10,9 +10,13 @@ import { ConfirmDialog } from "@/app/components/dashboard/ConfirmDialog";
 import { WorkRuleFormModal } from "@/app/components/dashboard/WorkRuleFormModal";
 import { extractErrorMessage } from "@/lib/api-client";
 import {
+  useRefreshWorkRules,
+  useRemoveWorkRuleLocally,
+  useWorkRules,
+} from "@/lib/workRuleQueries";
+import {
   createWorkRule,
   deleteWorkRule,
-  fetchWorkRules,
   formatHours,
   formatWorkingDays,
   updateWorkRule,
@@ -51,8 +55,21 @@ export default function SuperAdminTimeRegulationPage() {
   const toast = useToast();
   const orgName =
     useAuthStore((state) => state.user?.organizationName) ?? "Your organization";
-  const [rules, setRules] = useState<WorkRule[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  // Cached and shared with the Branches cards (lib/workRuleQueries.ts).
+  const rulesQuery = useWorkRules();
+  const refresh = useRefreshWorkRules();
+  const removeLocally = useRemoveWorkRuleLocally();
+  // Default first, then by name — the default is the one people look for.
+  const rules = useMemo(
+    () =>
+      rulesQuery.data
+        ? [...rulesQuery.data].sort(
+            (a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name)
+          )
+        : null,
+    [rulesQuery.data]
+  );
+  const loadError = rulesQuery.isError ? extractErrorMessage(rulesQuery.error) : null;
   const [modalMode, setModalMode] = useState<"create" | WorkRule | null>(null);
   const [deletingRule, setDeletingRule] = useState<WorkRule | null>(null);
 
@@ -61,27 +78,13 @@ export default function SuperAdminTimeRegulationPage() {
     `${orgName} · ${rules ? `${rules.length} rule${rules.length === 1 ? "" : "s"}` : "working hours"}`
   );
 
-  const load = useCallback(() => {
-    fetchWorkRules()
-      .then((data) => {
-        // Default first, then by name — the default is the one people look for.
-        setRules([...data].sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name)));
-        setLoadError(null);
-      })
-      .catch((error) => setLoadError(extractErrorMessage(error)));
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
   async function handleSave(input: WorkRuleInput) {
     const editing = modalMode && modalMode !== "create" ? modalMode : null;
     // Throws on refusal — the modal catches it and shows the reason.
     if (editing) await updateWorkRule(editing.id, input);
     else await createWorkRule(input);
     toast.success(input.name + (editing ? " updated" : " created"), "Applies from the next clock-in.");
-    load();
+    void refresh();
   }
 
   async function handleMakeDefault(rule: WorkRule) {
@@ -91,7 +94,7 @@ export default function SuperAdminTimeRegulationPage() {
     } catch (error) {
       toast.error("Couldn't change the default", extractErrorMessage(error));
     } finally {
-      load();
+      void refresh();
     }
   }
 
@@ -99,14 +102,14 @@ export default function SuperAdminTimeRegulationPage() {
     // Optimistic: drop the row now. The delete plus its audit entry takes the
     // server a second or so, then the re-read below takes more — waiting for
     // both left a "deleted" row on screen. A refusal re-reads, which puts it back.
-    setRules((current) => current && current.filter((r) => r.id !== rule.id));
+    removeLocally(rule.id);
     try {
       await deleteWorkRule(rule.id);
       toast.success(`${rule.name} deleted`, "Branches that used it now follow the default rule.");
     } catch (error) {
       toast.error("Couldn't delete this rule", extractErrorMessage(error));
     } finally {
-      load();
+      void refresh();
     }
   }
 
@@ -130,7 +133,7 @@ export default function SuperAdminTimeRegulationPage() {
           </p>
           <button
             type="button"
-            onClick={load}
+            onClick={() => void rulesQuery.refetch()}
             className="inline-flex items-center gap-2 text-sm font-medium text-heading hover:underline"
           >
             <RefreshCw className="h-4 w-4" strokeWidth={2} />
