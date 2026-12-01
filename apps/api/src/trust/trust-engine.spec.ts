@@ -71,6 +71,21 @@ describe('trust engine', () => {
       expect(s.reason).toContain('2000 m from HQ');
     });
 
+    it('keeps the numbers behind the verdict for the review screen', () => {
+      expect(
+        geofenceSignal({ accuracyMeters: 12, nearest: office(150.4) }, settings)
+          .facts,
+      ).toEqual({
+        office: 'HQ',
+        distanceMeters: 150,
+        radiusMeters: 100,
+        accuracyMeters: 12,
+      });
+      expect(
+        geofenceSignal({ accuracyMeters: 10, nearest: null }, settings).facts,
+      ).toBeUndefined();
+    });
+
     it('fails with no location or no office', () => {
       expect(
         geofenceSignal({ accuracyMeters: 10, nearest: null }, settings).result,

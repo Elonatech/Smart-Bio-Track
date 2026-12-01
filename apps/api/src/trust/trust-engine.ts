@@ -36,6 +36,20 @@ export interface Signal {
   signal: SignalName;
   result: SignalResult;
   reason: string;
+  /**
+   * The numbers behind the geo-fence verdict, kept with the evidence so HR's
+   * review can draw the fence and the GPS error circle rather than parse a
+   * sentence. Only the geofence signal has them, and only when there was a
+   * location and an office to compare.
+   */
+  facts?: GeofenceFacts;
+}
+
+export interface GeofenceFacts {
+  office: string;
+  distanceMeters: number;
+  radiusMeters: number;
+  accuracyMeters: number | null;
 }
 
 export interface TrustSettings {
@@ -107,6 +121,24 @@ export function geofenceSignal(
   }
 
   const d = Math.round(nearest.distanceMeters);
+  const verdict = judgeFence(nearest, accuracyMeters, settings, d);
+  return {
+    ...verdict,
+    facts: {
+      office: nearest.name,
+      distanceMeters: d,
+      radiusMeters: nearest.radiusMeters,
+      accuracyMeters,
+    },
+  };
+}
+
+function judgeFence(
+  nearest: { name: string; distanceMeters: number; radiusMeters: number },
+  accuracyMeters: number | null,
+  settings: Pick<TrustSettings, 'maxAccuracyMeters' | 'fenceMarginMeters'>,
+  d: number,
+): Signal {
   const accuracy = accuracyMeters ?? Infinity;
   const goodFix = accuracy <= settings.maxAccuracyMeters;
   const where = `${d} m from ${nearest.name} (fence ${nearest.radiusMeters} m)`;

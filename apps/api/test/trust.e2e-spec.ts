@@ -173,7 +173,16 @@ describe('Trust score on punches (integration)', () => {
     expect(reasons).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ signal: 'device', result: 'PASS' }),
-        expect.objectContaining({ signal: 'geofence', result: 'PASS' }),
+        expect.objectContaining({
+          signal: 'geofence',
+          result: 'PASS',
+          // The numbers HR's review screen draws the fence from.
+          facts: expect.objectContaining({
+            office: 'Ibadan HQ',
+            radiusMeters: 100,
+            accuracyMeters: 10,
+          }),
+        }),
         expect.objectContaining({ signal: 'integrity', result: 'NOT_CHECKED' }),
       ]),
     );
