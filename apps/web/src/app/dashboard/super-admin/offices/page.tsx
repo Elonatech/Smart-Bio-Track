@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { fetchWorkRules, type WorkRule } from "@/lib/workRules";
+import type { WorkRule } from "@/lib/workRules";
+import { useWorkRules } from "@/lib/workRuleQueries";
 import Link from "next/link";
 import { MapPin, Plus } from "lucide-react";
 import { useAuthStore } from "@/lib/store/auth-store";
@@ -46,10 +46,7 @@ export default function SuperAdminOfficesPage() {
     ? "Couldn't load branches. Please try again."
     : null;
   // Only for naming each branch's hours on its card.
-  const workRulesQuery = useQuery({
-    queryKey: ["workRules"],
-    queryFn: fetchWorkRules,
-  });
+  const workRulesQuery = useWorkRules();
 
   // Which modal is open, if any: "create", or the specific office
   // being edited. null = no modal. Shared between Add/Edit buttons so
