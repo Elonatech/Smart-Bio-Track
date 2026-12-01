@@ -71,6 +71,10 @@ export const AUDIT_ACTIONS = [
   'TRUST_SETTINGS_UPDATED',
   'OFFICE_NETWORK_ADDED',
   'OFFICE_NETWORK_REMOVED',
+  // HR's ruling on a flagged punch or a refused attempt (Phase 4 M6, D7).
+  // targetType is AttendanceReview; the label names the person, the punch,
+  // the outcome and the reviewer's note.
+  'ATTENDANCE_REVIEWED',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
